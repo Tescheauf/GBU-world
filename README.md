@@ -76,6 +76,18 @@ browsers block ES modules on `file://`.
 | `source/` | Game source: `index.html`, `styles.css`, `src/`, `vendor/` (Three.js r180), `serve.mjs` |
 | `DEMO-README-original.md` | The team's original 2026-11-27 demo instructions (Chinese) |
 
+## Team
+
+Group 13 — "Vibe coding project group".
+
+| Name | Student ID | GitHub |
+|---|---|---|
+| 余孟哲 | 26100157 | [@Tescheauf](https://github.com/Tescheauf) |
+| 陈宣廷 | 26100016 | [@chaojidafanshu](https://github.com/chaojidafanshu) |
+| 李泽厚 | 26100061 | [@lizh00033](https://github.com/lizh00033) |
+| 黄肖然 | 26100047 | [@Yan10050420](https://github.com/Yan10050420) |
+| 马煜凯 | 26100094 | [@jm08123456](https://github.com/jm08123456) |
+
 ## Credits
 
 - 3D campus scene and base layout: course public teaching sample `greenquark/gbu-campus`
