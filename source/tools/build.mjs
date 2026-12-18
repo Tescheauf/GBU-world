@@ -16,6 +16,14 @@ for(const [name,base,out] of [['tour','./',dist],['night','./',path.join(dist,'n
   for(const file of ['favicon.svg','fonts',...(name==='night'?['gbu-shirt-logo.png','player-kick.png','characters']:[])])
     await cp(path.join(root,name,'public',file),path.join(out,file),{recursive:true,force:true});
 }
+for(const cssRoot of [path.join(dist,'assets'),path.join(dist,'night','assets')]){
+  for(const file of await readdir(cssRoot)){
+    if(!file.endsWith('.css'))continue;
+    const p=path.join(cssRoot,file);
+    const css=await readFile(p,'utf8');
+    await writeFile(p,css.replaceAll('url(/fonts/','url(../fonts/'));
+  }
+}
 await mkdir(release,{recursive:true});
 // Replace the generated site directory so old hashed bundles are not uploaded.
 const releaseDist=path.resolve(release,'dist');
