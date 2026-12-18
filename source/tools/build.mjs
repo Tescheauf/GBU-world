@@ -8,7 +8,7 @@ const dist=path.join(root,'dist'),release=path.join(root,'release');
 // Explicitly clean the bounded generated tree. Preserve all source and Old/ snapshots.
 if(path.relative(root,dist)!=='dist')throw new Error('Unexpected build root');
 await rm(dist,{recursive:true,force:true});
-for(const [name,base,out] of [['tour','/',dist],['night','/night/',path.join(dist,'night')]]){
+for(const [name,base,out] of [['tour','./',dist],['night','./',path.join(dist,'night')]]){
   if(!out.startsWith(root+path.sep)||!['dist','dist/night'].includes(path.relative(root,out).replaceAll(path.sep,'/')))throw new Error('Unexpected build destination');
   await build({root:path.join(root,name),configFile:false,publicDir:false,base,build:{outDir:out,emptyOutDir:true,sourcemap:false,rollupOptions:{output:{manualChunks:{three:['three']}}}}});
   // The old reference GLB/HDR textures remain in the protected source snapshot;
