@@ -1,18 +1,14 @@
 {
-  "name": "core-run-sky-vault",
+  "name": "gbu-campus",
   "version": "1.0.0",
   "private": true,
-  "description": "Core Run — a short browser-based 3D game built with Three.js for the Week 05 group assignment. Three.js r180 is vendored in vendor/, so the game runs offline with no npm install.",
   "type": "module",
   "scripts": {
-    "start": "node serve.mjs",
-    "dev": "node serve.mjs"
+    "build": "node tools/build.mjs",
+    "start": "node server.mjs",
+    "verify": "node tools/verify-campus.mjs"
   },
-  "dependencies": {
-    "three": "0.180.0"
-  },
-  "engines": {
-    "node": ">=18"
-  },
-  "license": "UNLICENSED"
+  "engines": { "node": ">=22.12" },
+  "dependencies": {},
+  "devDependencies": { "three": "0.180.0", "vite": "7.3.6" }
 }
