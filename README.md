@@ -2,7 +2,7 @@
 
 **Project:** GBU World (sponsored project, Group 13, Vibe coding project group)
 **Course:** Building Agentic AI Products with Vibe Coding — Final Group Project Part 2
-**Version:** 2026-12-16 (published 2026-12-18)
+**Version:** 2026-12-18 (public-safe build; protected university model excluded)
 
 **Live demo:** https://tescheauf.github.io/GBU-world/
   - **Day tour** — the main demo (repo root)
@@ -44,6 +44,16 @@ Or any static server, e.g. `python -m http.server 8000`, then open
 
 Expected: the scene loads with no console error and the Dorm A facade is visible.
 Boundary case (low-end laptop / weak WebGL): not tested.
+
+## 2026-12-18 update
+
+The public build now includes the interior guide/spawn code used by the private local test,
+but **not** the protected full-campus model. The local private test uses `?full=1` with a
+separately supplied optimized GLB; it hides procedural visuals and starts in the dormitory
+interior. That GLB is excluded from this repository and from GitHub Pages.
+
+Public behavior is unchanged by default: the procedural campus and Dorm A photo-facade test
+remain available without the protected model.
 
 ## Known limits
 

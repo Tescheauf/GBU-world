@@ -11,7 +11,7 @@ const provenance = 'Procedural reconstruction from IMG_5355 / IMG_5354 model vie
 const copy = value => JSON.parse(JSON.stringify(value));
 const random = seed => () => {seed = (Math.imul(seed,1664525)+1013904223) >>> 0;return seed/4294967296;};
 
-export function build(scene, renderer, {night = false, onProgress = () => {}} = {}) {
+export function build(scene, renderer, {night = false, replaceDorms = false, onProgress = () => {}} = {}) {
   const root = new THREE.Group(); root.name = 'GBU · model and photograph reconstruction'; scene.add(root);
   const rng = random(5355), batches = new Map(), colliders = [], memories = new Map(), flags = [], trackBeacons=[];
   const m = {};
@@ -241,7 +241,9 @@ export function build(scene, renderer, {night = false, onProgress = () => {}} = 
   // Orange recesses are actual empty front bays behind a white structural grid.
   function dorm(x,z,h,usePhoto=true){
     const w=18,d=13,base=3.8,levels=10,fh=(h-base)/levels;
-    box(x,(h+base)/2,z-.7,w,h-base,d-1.4,m.glass);obstacle(x,z-1.2,w,d-2.4,'dormitory');
+    obstacle(x,z-1.2,w,d-2.4,'dormitory');
+    if(replaceDorms) return;
+    box(x,(h+base)/2,z-.7,w,h-base,d-1.4,m.glass);
     box(x,base,z,w+.4,.5,d+.7,m.porcelain);box(x,h,z,w+.6,.6,d+.9,m.porcelain);
     for(let dx=-9;dx<=9;dx+=3)box(x+dx,(h+base)/2,z+d/2+.16,.40,h-base,1.1,m.porcelain);
     for(let floor=0;floor<levels;floor++){
@@ -262,7 +264,7 @@ export function build(scene, renderer, {night = false, onProgress = () => {}} = 
     }
   }
   dorm(81,-35.9,28);dorm(104,-35.9,31);dorm(127,-35.9,28.5);
-  sign(4,103,3.1,-27.2,9,.72);
+  if(!replaceDorms) sign(4,103,3.1,-27.2,9,.72);
 
   onProgress('Marking the sports hall and blue track',.73);
   // Open front hall, tall sawtooth piers and internal badminton courts from IMG_5200 / 4037.

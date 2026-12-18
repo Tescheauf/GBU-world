@@ -1,8 +1,12 @@
 import * as THREE from 'three';
 import { createWorld } from './world.js';
+import { attachDaeDorm } from '../../shared/dae-dorm.js';
+import { attachFullCampus } from '../../shared/full-campus.js';
 import './style.css';
 
 const $=id=>document.getElementById(id), canvas=$('world');
+const daeMode=new URLSearchParams(location.search).has('dae');
+const fullMode=new URLSearchParams(location.search).has('full');
 const small=()=>innerWidth<700;
 const places={
   plaza:{position:[38,1.72,39],target:[-21,8,-9],title:'The flag plaza',description:'The curved building opens to your left; the sports complex lies to your right.'},
@@ -10,13 +14,14 @@ const places={
   lobby:{position:[-77,1.72,6],target:[-77,4,-5],title:'The west teaching block',description:'Horizontal louvers, deep overhangs and a sheltered ground-floor passage.'},
   sports:{position:[107,1.72,11],target:[107,5,-1],title:'The sports hall',description:'Tall structural fins frame the courts. The blue track lies just outside.'},
   residence:{position:[90,1.72,-12],target:[104,13,-34],title:'The dormitory arcade',description:'White grids and orange recesses rise behind the sports complex.'},
+  interior:{position:[104,3.2,-35.9],target:[104,3.2,-18],title:'Dormitory interior',description:'Inside the full campus model: the ground-floor colonnade and interior rooms.'},
   towers:{position:[-99,1.72,-6],target:[-122,23,-29],title:'The balcony towers',description:'Slender towers anchor the far end of the campus beside a stepped high-rise.'}
 };
 const placeOrder=Object.keys(places);
 let renderer,world,ready=false,mode='welcome',paused=false,shotPaused=false;
 let reduced=matchMedia('(prefers-reduced-motion: reduce)').matches, sensitivity=1,quality='balanced';
 let tourTime=0,tourDone=false,elapsed=0,lastTime=performance.now(),activePlace='plaza',transitionId=0;
-let yaw=0,pitch=0,targetYaw=0,targetPitch=0,drag=null,toastTimer;
+let yaw=0,pitch=0,targetYaw=0,targetPitch=0,drag=null,toastTimer,eyeY=1.72;
 const keys=new Set(),touchMove=new Set(),velocity=new THREE.Vector2();
 const scene=new THREE.Scene();
 scene.background=new THREE.Color('#cbdce2');scene.fog=new THREE.Fog('#cbdce2',180,490);
@@ -52,12 +57,15 @@ async function transitionTo(position,target){
 async function visit(place,{instant=false}={}){
   if(!ready)return;mode='walk';paused=false;tourDone=false;clearInput();locationUI(place);syncUI();
   const view=places[place];
+  eyeY=view.position[1];
   if(instant){transitionId++;$('scene-fade').classList.remove('active');setView(view.position,view.target);}
   else await transitionTo(view.position,view.target);
   canvas.focus({preventScroll:true});
 }
 async function beginTour(){
-  if(!ready)return;if(reduced){await visit(mode==='welcome'?'plaza':placeOrder[(placeOrder.indexOf(activePlace)+1)%placeOrder.length]);announce('Camera motion is reduced. Choose a place to continue.');return;}
+  if(!ready)return;
+  if(fullMode){await visit('interior');announce('Inside the full campus model. Walk with W A S D; drag to look.',true);return;}
+  if(reduced){await visit(mode==='welcome'?'plaza':placeOrder[(placeOrder.indexOf(activePlace)+1)%placeOrder.length]);announce('Camera motion is reduced. Choose a place to continue.');return;}
   mode='walk';paused=false;tourTime=0;tourDone=false;locationUI('plaza');syncUI();
   if(!await transitionTo(places.plaza.position,places.plaza.target))return;mode='tour';syncUI();canvas.focus({preventScroll:true});announce('A walk through the model-based campus. Move or drag to take over.');
 }
@@ -81,9 +89,10 @@ addEventListener('beforeunload',()=>{clearInput();paused=true;audio.dispose();if
 addEventListener('pageshow',event=>{if(event.persisted){lastTime=performance.now();syncUI();}});
 if(import.meta.hot)import.meta.hot.dispose(()=>audio.dispose());
 
-$('start-tour').addEventListener('click',beginTour);$('start-walk').addEventListener('click',()=>visit('plaza'));
+$('start-tour').addEventListener('click',beginTour);$('start-walk').addEventListener('click',()=>visit(fullMode?'interior':'plaza'));
 $('tour-toggle').addEventListener('click',()=>{if(paused||mode==='tour')togglePause();else beginTour();});
-$('reset').addEventListener('click',()=>{visit('plaza');announce('Back at the arrival plaza.');});
+$('reset').addEventListener('click',()=>{visit(fullMode?'interior':'plaza');announce(fullMode?'Back inside the model.':'Back at the arrival plaza.');});
+if(fullMode){const b=document.querySelector('[data-place="interior"]');if(b)b.hidden=false;}
 $('retry').addEventListener('click',()=>location.reload());
 document.querySelectorAll('[data-place]').forEach(b=>b.addEventListener('click',()=>visit(b.dataset.place)));
 const dialogs=[$('help-dialog'),$('settings-dialog')];
@@ -118,7 +127,7 @@ for(const b of document.querySelectorAll('[data-move]')){
 
 function applyQuality(){if(!renderer)return;renderer.setPixelRatio(Math.min(devicePixelRatio,quality==='high'?1.5:1));renderer.setSize(innerWidth,innerHeight);sun.shadow.mapSize.setScalar(quality==='high'?2048:1024);if(sun.shadow.map){sun.shadow.map.dispose();sun.shadow.map=null;}renderer.shadowMap.needsUpdate=true;}
 addEventListener('resize',()=>{camera.aspect=innerWidth/innerHeight;camera.updateProjectionMatrix();if(renderer)renderer.setSize(innerWidth,innerHeight);if(mode==='welcome')overview();syncUI();});
-function canMove(x,z){const b=world.bounds;return x>b.minX+.4&&x<b.maxX-.4&&z>b.minZ+.4&&z<b.maxZ-.4&&!world.colliders.some(c=>x>c.minX-.34&&x<c.maxX+.34&&z>c.minZ-.34&&z<c.maxZ+.34);}
+function canMove(x,z){if(fullMode)return true;const b=world.bounds;return x>b.minX+.4&&x<b.maxX-.4&&z>b.minZ+.4&&z<b.maxZ-.4&&!world.colliders.some(c=>x>c.minX-.34&&x<c.maxX+.34&&z>c.minZ-.34&&z<c.maxZ+.34);}
 function walk(dt){
   const forward=Number(keys.has('w')||keys.has('arrowup')||touchMove.has('forward'))-Number(keys.has('s')||keys.has('arrowdown')||touchMove.has('back'));
   const side=Number(keys.has('d')||keys.has('arrowright')||touchMove.has('right'))-Number(keys.has('a')||keys.has('arrowleft')||touchMove.has('left'));
@@ -127,7 +136,7 @@ function walk(dt){
   const vx=(-Math.sin(yaw)*forward+Math.cos(yaw)*side)/length*speed,vz=(-Math.cos(yaw)*forward-Math.sin(yaw)*side)/length*speed;
   velocity.x=THREE.MathUtils.damp(velocity.x,vx,12,dt);velocity.y=THREE.MathUtils.damp(velocity.y,vz,12,dt);
   const steps=Math.max(1,Math.ceil(dt/.016));for(let i=0;i<steps;i++){const x=camera.position.x+velocity.x*dt/steps,z=camera.position.z+velocity.y*dt/steps;if(canMove(x,camera.position.z))camera.position.x=x;else velocity.x=0;if(canMove(camera.position.x,z))camera.position.z=z;else velocity.y=0;}
-  camera.position.y=1.72;
+  camera.position.y=eyeY;
   yaw=THREE.MathUtils.damp(yaw,targetYaw,22,dt);pitch=THREE.MathUtils.damp(pitch,targetPitch,22,dt);camera.rotation.set(pitch,yaw,0,'YXZ');
 }
 // Authored stop-to-stop route follows the same promenade and open entrances as walking.
@@ -154,7 +163,9 @@ function render(now){
 async function init(){
   try{
     renderer=new THREE.WebGLRenderer({canvas,antialias:true,alpha:false,powerPreference:'high-performance'});renderer.outputColorSpace=THREE.SRGBColorSpace;renderer.toneMapping=THREE.ACESFilmicToneMapping;renderer.toneMappingExposure=.95;renderer.shadowMap.enabled=true;renderer.shadowMap.type=THREE.PCFSoftShadowMap;applyQuality();requestAnimationFrame(render);
-    world=await createWorld(scene,renderer,(message,progress)=>{if(typeof message==='string')$('loading-text').textContent=message;const fraction=typeof progress==='number'?progress:typeof message==='number'?message:.1;$('loading-bar').style.transform=`scaleX(${THREE.MathUtils.clamp(fraction,.08,1)})`;});
+    world=await createWorld(scene,renderer,(message,progress)=>{if(typeof message==='string')$('loading-text').textContent=message;const fraction=typeof progress==='number'?progress:typeof message==='number'?message:.1;$('loading-bar').style.transform=`scaleX(${THREE.MathUtils.clamp(fraction,.08,1)})`;},{replaceDorms:daeMode});
+    if(fullMode){world.root.visible=false;$('loading-text').textContent='Loading the full campus model';await attachFullCampus(scene);}
+    else if(daeMode){$('loading-text').textContent='Loading the dormitory model';await attachDaeDorm(scene);}
     $('loading-text').textContent='Finishing the daylight and materials';await renderer.compileAsync(scene,camera);renderer.render(scene,camera);
     renderer.info.autoReset=false;renderer.shadowMap.autoUpdate=false;renderer.shadowMap.needsUpdate=true;ready=true;$('loading-bar').style.transform='scaleX(1)';$('loading').hidden=true;$('start-tour').disabled=false;$('start-walk').disabled=false;$('start-tour').textContent=reduced?'Begin your visit':'Take the guided visit';syncUI();
     canvas.addEventListener('webglcontextlost',e=>{e.preventDefault();paused=true;announce('The graphics connection was interrupted. Reload the visit to recover.',true);$('load-error').hidden=false;$('welcome').hidden=false;});

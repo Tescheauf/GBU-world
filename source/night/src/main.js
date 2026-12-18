@@ -6,9 +6,13 @@ import {CampusGame,clamp,distance,TITLES} from './game.js';
 import {DemoPlayer} from './demo.js';
 import {createZombieVisuals} from './zombie-visuals.js';
 import {CAMPUS} from '../../shared/campus-layout.js';
+import {attachDaeDorm} from '../../shared/dae-dorm.js';
+import {attachFullCampus} from '../../shared/full-campus.js';
 import './style.css';
 
 const root=document.querySelector('#scene'),audio=createAudio();
+const daeMode=new URLSearchParams(location.search).has('dae');
+const fullMode=new URLSearchParams(location.search).has('full');
 let ready=false,game,world,demo=null,mode='title',quality='Smooth',sound=true,mapOpen=false,frame=0;
 let renderScale=.8,last=0,accumulator=0,uiClock=0,adaptClock=0,elapsed=0,freeze=false,reducedMotion=matchMedia('(prefers-reduced-motion: reduce)').matches;
 let fps=60,frames=[],frameMetrics={mean:16.7,p95:16.7},drag=null,stepBob=0,qualityWarmup=8;
@@ -87,7 +91,7 @@ function updateView(dt){
   }else if(game){
     const g=game,p=g.player;stepBob+=dt*(g.running?11:7);const bob=!reducedMotion&&g.moving&&mode==='playing'?Math.sin(stepBob)*.025:0;
     const recoil=!reducedMotion?g.biteFlash*g.biteFlash:0,impact=!reducedMotion?g.kickImpact/.32:0;
-    camera.position.set(p.x,1.68+bob+Math.sin(g.time*47)*recoil*.023+impact*.035,p.z);camera.rotation.set(p.pitch+Math.sin(g.time*31)*recoil*.018+impact*.035,p.yaw,Math.sin(g.time*36)*recoil*.025,'YXZ');
+    camera.position.set(p.x,(p.y??1.68)+bob+Math.sin(g.time*47)*recoil*.023+impact*.035,p.z);camera.rotation.set(p.pitch+Math.sin(g.time*31)*recoil*.018+impact*.035,p.yaw,Math.sin(g.time*36)*recoil*.025,'YXZ');
     const targetFov=(g.running&&!reducedMotion?71:67)+impact*4;if(Math.abs(camera.fov-targetFov)>.015){camera.fov+=(targetFov-camera.fov)*(1-Math.exp(-10*dt));camera.updateProjectionMatrix();}
     camera.getWorldDirection(lookVector);torch.position.copy(camera.position);torch.position.y-=.15;torch.target.position.copy(camera.position).addScaledVector(lookVector,15);torch.visible=g.torch&&g.battery>0;
     let closestStudent=20;for(const student of g.zombies)closestStudent=Math.min(closestStudent,distance(p,student));
@@ -163,7 +167,17 @@ function animate(now){requestAnimationFrame(animate);const raw=last?Math.min((no
 requestAnimationFrame(animate);
 ui.setLoading('Opening the campus after dark',.05);updateUI();
 try{
-  world=await createWorld(scene,renderer,(text,value)=>ui.setLoading(text,value));game=new CampusGame(world,audio);mode='title';game.mode='title';
+  world=await createWorld(scene,renderer,(text,value)=>ui.setLoading(text,value),{replaceDorms:daeMode});
+  if(fullMode){
+    world.root.visible=false;
+    world.colliders=[];
+    world.bounds={minX:-1200,maxX:1200,minZ:-1200,maxZ:1200};
+    world.spawn={...world.spawn,x:104,y:3.2,z:-35.9,yaw:0};
+    ui.setLoading('Loading the full campus model',.90);
+    await attachFullCampus(scene);
+  }
+  else if(daeMode){ui.setLoading('Loading the dormitory model',.90);await attachDaeDorm(scene);}
+  game=new CampusGame(world,audio);mode='title';game.mode='title';
   ui.setLoading('Preparing the students and moonlight',.93);await zombieVisuals.ready;
   zombieVisuals.update(0,0,{...game,mode:'playing'});updateView(.016);await renderer.compileAsync(scene,camera);
   // Warm the torch-lit material variants too, before the first playable frame.
