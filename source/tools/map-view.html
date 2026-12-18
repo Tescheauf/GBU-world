@@ -1,0 +1,364 @@
+﻿<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8" />
+<link rel="icon" href="data:," />
+<title>地图查看器 · 五夜机器人</title>
+<style>
+  :root { color-scheme: dark; }
+  * { box-sizing: border-box; }
+  body { margin: 0; overflow: hidden; background: #060b12; color: #dceaf7;
+         font: 12px/1.5 ui-monospace, Consolas, monospace; }
+  canvas { display: block; cursor: crosshair; }
+  #hud { position: fixed; left: 12px; top: 12px; padding: 8px 10px; border-radius: 8px;
+         background: rgba(8,16,26,.82); border: 1px solid rgba(120,220,255,.35); white-space: pre; }
+  #panel { position: fixed; right: 12px; top: 12px; width: 360px; max-height: calc(100vh - 24px);
+           overflow: auto; padding: 10px 12px; border-radius: 8px; background: rgba(8,16,26,.9);
+           border: 1px solid rgba(120,220,255,.35); }
+  #panel h2 { font-size: 13px; margin: 0 0 6px; color: #8fe6ff; font-weight: 600; }
+  #info { margin: 0 0 8px; white-space: pre-wrap; word-break: break-all; color: #cfe6f5; }
+  #snippet { width: 100%; min-height: 54px; background: #0b1622; color: #eaf6ff; border: 1px solid #24405a;
+             border-radius: 6px; padding: 6px; font: 12px/1.4 ui-monospace, Consolas, monospace; }
+  .row { display: flex; gap: 6px; margin-top: 8px; flex-wrap: wrap; }
+  button { background: #16334a; color: #cfefff; border: 1px solid #2a5b7d; border-radius: 6px;
+           padding: 4px 10px; font: inherit; cursor: pointer; }
+  button:hover { background: #1d4363; }
+  .tag { color: #7fd8ff; }
+  .warn { color: #ffb86b; }
+</style>
+</head>
+<body>
+<canvas id="cv"></canvas>
+<div id="hud"></div>
+<div id="panel">
+  <h2 id="title">地图查看器</h2>
+  <pre id="info">移动鼠标查看坐标；点击任意位置可“钉”一个点。</pre>
+  <textarea id="snippet" spellcheck="false" placeholder="点一下地图，这里会出现可粘贴的坐标行"></textarea>
+  <div class="row">
+    <button id="copy">复制坐标</button>
+    <button id="fit">适应窗口 (F)</button>
+    <button id="lvl1">第 1 关 (1)</button>
+    <button id="lvl2">第 2 关 (2)</button>
+  </div>
+</div>
+
+<script type="module">
+const params = new URLSearchParams(location.search);
+const mapId = params.get('map') || 'school';
+const cv = document.getElementById('cv');
+const ctx = cv.getContext('2d');
+const hud = document.getElementById('hud');
+const info = document.getElementById('info');
+const snippet = document.getElementById('snippet');
+const title = document.getElementById('title');
+
+let map = null;
+try {
+  const mod = await import(`/src/maps/${mapId}.js`);
+  map = Object.values(mod).find((v) => v && typeof v === 'object' && v.id === mapId)
+     ?? Object.values(mod).find((v) => v && Array.isArray(v.slabs));
+} catch (error) {
+  document.body.innerHTML = '<p style="padding:24px">无法加载地图模块。<br>请在本项目目录下运行 <code>node serve.mjs</code>，'
+    + '然后打开 <code>http://127.0.0.1:5173/tools/map-view.html?map=school</code>。<br><br>'
+    + String(error) + '</p>';
+  throw error;
+}
+if (!map) throw new Error('地图模块里没有找到地图对象：' + mapId);
+
+title.textContent = `地图查看器 · ${map.name ?? map.id}`;
+
+/* ---------------------------------------------------------------- 视图状态 */
+const view = { cx: 0, cz: 0, scale: 6, fitted: false };
+let marker = null;
+let hover = null;
+let drag = null;
+
+const slabs = map.slabs ?? [];
+const walls = map.walls ?? [];
+const cores = map.cores ?? [];
+const ziplines = map.ziplines ?? [];
+const exit = map.exit ?? null;
+
+const THIN = new Set(['step', 'floor', 'roof', 'grass', 'track', 'road']);
+const SLAB_COLOR = {
+  grass: 'rgba(58,120,72,.55)', track: 'rgba(150,60,60,.5)', road: 'rgba(90,95,105,.55)',
+  floor: 'rgba(120,150,175,.45)', roof: 'rgba(110,130,150,.5)', step: 'rgba(150,140,110,.5)',
+  platform: 'rgba(90,160,190,.45)', bridge: 'rgba(170,140,90,.5)',
+};
+const WALL_COLOR = {
+  wall: 'rgba(190,205,220,.18)', glass: 'rgba(120,220,255,.16)',
+  rail: 'rgba(255,180,90,.3)', pillar: 'rgba(230,230,240,.24)', desk: 'rgba(200,170,120,.4)',
+};
+
+function resize() {
+  cv.width = innerWidth * devicePixelRatio;
+  cv.height = innerHeight * devicePixelRatio;
+  cv.style.width = innerWidth + 'px';
+  cv.style.height = innerHeight + 'px';
+  ctx.setTransform(devicePixelRatio, 0, 0, devicePixelRatio, 0, 0);
+  draw();
+}
+
+function bounds() {
+  let x0 = Infinity, x1 = -Infinity, z0 = Infinity, z1 = -Infinity;
+  for (const s of slabs) {
+    x0 = Math.min(x0, s.x - s.w / 2); x1 = Math.max(x1, s.x + s.w / 2);
+    z0 = Math.min(z0, s.z - s.d / 2); z1 = Math.max(z1, s.z + s.d / 2);
+  }
+  for (const w of walls) {
+    x0 = Math.min(x0, w.x - w.w / 2); x1 = Math.max(x1, w.x + w.w / 2);
+    z0 = Math.min(z0, w.z - w.d / 2); z1 = Math.max(z1, w.z + w.d / 2);
+  }
+  return { x0, x1, z0, z1 };
+}
+
+function fit() {
+  const b = bounds();
+  view.cx = (b.x0 + b.x1) / 2;
+  view.cz = (b.z0 + b.z1) / 2;
+  const pad = 40;
+  view.scale = Math.max(0.6, Math.min(
+    (innerWidth - pad * 2) / Math.max(1, b.x1 - b.x0),
+    (innerHeight - pad * 2) / Math.max(1, b.z1 - b.z0),
+  ));
+}
+
+const toScreen = (x, z) => [ (x - view.cx) * view.scale + innerWidth / 2, (z - view.cz) * view.scale + innerHeight / 2 ];
+const toWorld = (sx, sy) => [ (sx - innerWidth / 2) / view.scale + view.cx, (sy - innerHeight / 2) / view.scale + view.cz ];
+
+function rect(x, z, w, d, fill, stroke) {
+  const [sx, sy] = toScreen(x - w / 2, z - d / 2);
+  ctx.fillStyle = fill;
+  ctx.fillRect(sx, sy, w * view.scale, d * view.scale);
+  if (stroke) {
+    ctx.strokeStyle = stroke;
+    ctx.lineWidth = 1;
+    ctx.strokeRect(sx, sy, w * view.scale, d * view.scale);
+  }
+}
+
+function draw() {
+  ctx.fillStyle = '#060b12';
+  ctx.fillRect(0, 0, innerWidth, innerHeight);
+
+  /* 网格：1 m 细线 / 5 m 粗线 */
+  const [wx0, wz0] = toWorld(0, 0);
+  const [wx1, wz1] = toWorld(innerWidth, innerHeight);
+  const stepMinor = view.scale >= 14 ? 1 : 5;
+  const stepMajor = stepMinor === 1 ? 5 : 25;
+  for (let pass = 0; pass < 2; pass += 1) {
+    const step = pass === 0 ? stepMinor : stepMajor;
+    ctx.strokeStyle = pass === 0 ? 'rgba(255,255,255,.05)' : 'rgba(120,200,255,.16)';
+    ctx.lineWidth = 1;
+    ctx.beginPath();
+    for (let x = Math.floor(wx0 / step) * step; x <= wx1; x += step) {
+      const [sx] = toScreen(x, 0);
+      ctx.moveTo(sx, 0); ctx.lineTo(sx, innerHeight);
+    }
+    for (let z = Math.floor(wz0 / step) * step; z <= wz1; z += step) {
+      const [, sy] = toScreen(0, z);
+      ctx.moveTo(0, sy); ctx.lineTo(innerWidth, sy);
+    }
+    ctx.stroke();
+  }
+
+  /* 坐标轴：x=0 / z=0 */
+  ctx.strokeStyle = 'rgba(255,120,120,.35)';
+  const [ax] = toScreen(0, 0); ctx.beginPath(); ctx.moveTo(ax, 0); ctx.lineTo(ax, innerHeight); ctx.stroke();
+  ctx.strokeStyle = 'rgba(120,255,160,.3)';
+  const [, az] = toScreen(0, 0); ctx.beginPath(); ctx.moveTo(0, az); ctx.lineTo(innerWidth, az); ctx.stroke();
+
+  /* 面片 */
+  for (const s of slabs) rect(s.x, s.z, s.w, s.d, SLAB_COLOR[s.style] ?? 'rgba(120,120,140,.35)', 'rgba(255,255,255,.12)');
+  /* 墙体（不透明按高度） */
+  for (const w of walls) {
+    const alpha = THIN.has(w.style) ? 0.5 : Math.min(0.8, 0.25 + w.h / 8);
+    ctx.globalAlpha = alpha;
+    rect(w.x, w.z, w.w, w.d, WALL_COLOR[w.style] ?? 'rgba(200,200,220,.2)', 'rgba(255,255,255,.08)');
+    ctx.globalAlpha = 1;
+  }
+  /* 出口 */
+  if (exit) {
+    ctx.setLineDash([6, 4]);
+    rect(exit.x, exit.z, exit.w, exit.d, 'rgba(255,200,80,.12)', 'rgba(255,200,80,.9)');
+    ctx.setLineDash([]);
+    const [ex, ey] = toScreen(exit.x, exit.z);
+    ctx.fillStyle = '#ffcf6b';
+    ctx.fillText(`出口 ${exit.label ?? ''}`, ex + 8, ey + 4);
+  }
+  /* 滑索 */
+  for (const line of ziplines) {
+    const [ax2, ay2] = toScreen(line.a.x, line.a.z);
+    const [bx2, by2] = toScreen(line.b.x, line.b.z);
+    ctx.strokeStyle = 'rgba(120,230,255,.85)';
+    ctx.lineWidth = 2;
+    ctx.beginPath(); ctx.moveTo(ax2, ay2); ctx.lineTo(bx2, by2); ctx.stroke();
+    ctx.fillStyle = 'rgba(120,230,255,.9)';
+    ctx.beginPath(); ctx.arc(ax2, ay2, 4, 0, Math.PI * 2); ctx.fill();
+    ctx.fillStyle = '#9fe8ff';
+    ctx.fillText(line.label ?? '', (ax2 + bx2) / 2, (ay2 + by2) / 2 - 6);
+  }
+  /* 可拾取物 */
+  for (const c of cores) {
+    const [cx2, cy2] = toScreen(c.x, c.z);
+    const isKey = c.kind === 'key';
+    ctx.fillStyle = isKey ? '#68ffd0' : '#68c8ff';
+    ctx.beginPath(); ctx.arc(cx2, cy2, 5, 0, Math.PI * 2); ctx.fill();
+    ctx.fillStyle = '#d8f6ff';
+    ctx.fillText(c.label ?? c.kind ?? '', cx2 + 8, cy2 - 6);
+  }
+  /* 出生点 */
+  if (map.spawn) {
+    const [sx2, sy2] = toScreen(map.spawn.x, map.spawn.z);
+    ctx.strokeStyle = '#ff8fe0'; ctx.lineWidth = 2;
+    ctx.beginPath();
+    ctx.moveTo(sx2 - 7, sy2); ctx.lineTo(sx2 + 7, sy2);
+    ctx.moveTo(sx2, sy2 - 7); ctx.lineTo(sx2, sy2 + 7);
+    ctx.stroke();
+    ctx.fillStyle = '#ffb3ec';
+    ctx.fillText('出生点', sx2 + 10, sy2 + 4);
+  }
+  /* 钉子 */
+  if (marker) {
+    const [mx, my] = toScreen(marker.x, marker.z);
+    ctx.strokeStyle = '#ffd24a'; ctx.lineWidth = 2;
+    ctx.beginPath(); ctx.arc(mx, my, 8, 0, Math.PI * 2); ctx.stroke();
+    ctx.beginPath(); ctx.moveTo(mx - 12, my); ctx.lineTo(mx + 12, my);
+    ctx.moveTo(mx, my - 12); ctx.lineTo(mx, my + 12); ctx.stroke();
+    ctx.fillStyle = '#ffe58a';
+    ctx.fillText(`(${marker.x.toFixed(2)}, ${marker.z.toFixed(2)})`, mx + 12, my - 10);
+  }
+  /* 悬停高亮 */
+  if (hover) {
+    ctx.strokeStyle = '#8ff0ff'; ctx.lineWidth = 2;
+    const [hx, hy] = toScreen(hover.x, hover.z);
+    ctx.strokeRect(hx, hy, hover.w * view.scale, hover.d * view.scale);
+  }
+
+  const b = bounds();
+  hud.textContent = [
+    `${map.id}  ${map.name ?? ''}`,
+    `面片 ${slabs.length}  墙体 ${walls.length}  拾取物 ${cores.length}  滑索 ${ziplines.length}`,
+    `范围 x ${b.x0}..${b.x1}  z ${b.z0}..${b.z1}`,
+    `鼠标 ${lastMouse ? `${lastMouse[0].toFixed(2)}, ${lastMouse[1].toFixed(2)}` : '—'}   缩放 ${view.scale.toFixed(1)} px/m`,
+    '滚轮缩放 · 拖动平移 · 点击钉点 · F 适应窗口 · 1/2 切关',
+  ].join('\n');
+}
+
+/* -------------------------------------------------------------- 拾取与交互 */
+let lastMouse = null;
+
+function pick(wx, wz) {
+  let best = null;
+  for (const w of walls) {
+    if (Math.abs(wx - w.x) <= w.w / 2 && Math.abs(wz - w.z) <= w.d / 2) {
+      const area = w.w * w.d;
+      if (!best || area < best.area) best = { kind: 'wall', ...w, area };
+    }
+  }
+  for (const s of slabs) {
+    if (Math.abs(wx - s.x) <= s.w / 2 && Math.abs(wz - s.z) <= s.d / 2) {
+      const area = s.w * s.d;
+      if (!best || area < best.area) best = { kind: 'slab', ...s, area };
+    }
+  }
+  return best;
+}
+
+function snippetForPoint(x, z) {
+  return `{ x: ${x.toFixed(2)}, z: ${z.toFixed(2)} },`;
+}
+function snippetForBox(item) {
+  if (item.kind === 'slab') {
+    const { x, top, z, w, d } = item;
+    return `{ x: ${x}, top: ${top}, z: ${z}, w: ${w}, d: ${d}, style: '${item.style ?? 'platform'}' },`;
+  }
+  const { x, y, z, w, h, d } = item;
+  return `{ x: ${x}, y: ${y}, z: ${z}, w: ${w}, h: ${h}, d: ${d}, style: '${item.style ?? 'wall'}' },`;
+}
+
+function describe() {
+  if (marker) {
+    const hit = pick(marker.x, marker.z);
+    const lines = [`钉子：x=${marker.x.toFixed(2)}  z=${marker.z.toFixed(2)}`];
+    if (hit) {
+      lines.push(`所在：${hit.kind} [${hit.style ?? '?'}]`);
+      lines.push(`尺寸：${hit.w} × ${hit.d}`);
+      snippet.value = snippetForPoint(marker.x, marker.z) + '\n' + snippetForBox(hit);
+    } else {
+      lines.push('所在：空白（没有面片/墙体）');
+      snippet.value = snippetForPoint(marker.x, marker.z);
+    }
+    info.textContent = lines.join('\n');
+    return;
+  }
+  if (hover) {
+    info.textContent = `悬停：${hover.kind} [${hover.style ?? '?'}]  ${hover.w} × ${hover.d}\n坐标：x=${hover.x}  z=${hover.z}`;
+    snippet.value = snippetForBox(hover);
+    return;
+  }
+  info.textContent = '移动鼠标查看坐标；点击任意位置可“钉”一个点。';
+}
+
+cv.addEventListener('mousemove', (event) => {
+  const [wx, wz] = toWorld(event.clientX, event.clientY);
+  lastMouse = [wx, wz];
+  if (drag && !drag.moved && Math.hypot(event.clientX - drag.sx, event.clientY - drag.sy) > 3) drag.moved = true;
+  if (drag && drag.moved) {
+    view.cx -= (event.clientX - drag.lx) / view.scale;
+    view.cz -= (event.clientY - drag.ly) / view.scale;
+    drag.lx = event.clientX; drag.ly = event.clientY;
+  } else {
+    hover = pick(wx, wz);
+    describe();
+  }
+  draw();
+});
+
+cv.addEventListener('mousedown', (event) => {
+  drag = { sx: event.clientX, sy: event.clientY, lx: event.clientX, ly: event.clientY, moved: false };
+});
+
+cv.addEventListener('mouseup', (event) => {
+  if (drag && !drag.moved) {
+    const [wx, wz] = toWorld(event.clientX, event.clientY);
+    marker = { x: wx, z: wz };
+    describe();
+    draw();
+  }
+  drag = null;
+});
+
+cv.addEventListener('mouseleave', () => { hover = null; drag = null; describe(); draw(); });
+
+cv.addEventListener('wheel', (event) => {
+  event.preventDefault();
+  const [wx, wz] = toWorld(event.clientX, event.clientY);
+  const factor = event.deltaY < 0 ? 1.12 : 1 / 1.12;
+  view.scale = Math.max(0.6, Math.min(60, view.scale * factor));
+  const [nx, nz] = toWorld(event.clientX, event.clientY);
+  view.cx += wx - nx;
+  view.cz += wz - nz;
+  draw();
+}, { passive: false });
+
+addEventListener('keydown', (event) => {
+  if (event.key === 'f' || event.key === 'F') { fit(); draw(); }
+  if (event.key === '1') location.search = '?map=school';
+  if (event.key === '2') location.search = '?map=forest';
+});
+
+document.getElementById('copy').onclick = async () => {
+  try { await navigator.clipboard.writeText(snippet.value); info.textContent = '已复制到剪贴板。'; }
+  catch { snippet.select(); document.execCommand('copy'); info.textContent = '已复制（回退方式）。'; }
+};
+document.getElementById('fit').onclick = () => { fit(); draw(); };
+document.getElementById('lvl1').onclick = () => { location.search = '?map=school'; };
+document.getElementById('lvl2').onclick = () => { location.search = '?map=forest'; };
+
+addEventListener('resize', resize);
+fit();
+resize();
+</script>
+</body>
+</html>
